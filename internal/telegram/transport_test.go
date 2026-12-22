@@ -27,6 +27,13 @@ type stubAPI struct {
 	calls    []recordedCall
 	response map[string]string // method -> raw JSON response
 	status   map[string]int
+	once     map[string][]stubbedResponse // method -> answers given once each, first
+}
+
+// stubbedResponse is one answer the stub gives.
+type stubbedResponse struct {
+	body   string
+	status int
 }
 
 type recordedCall struct {
@@ -40,6 +47,7 @@ func newStubAPI(t *testing.T) *stubAPI {
 	s := &stubAPI{
 		response: map[string]string{},
 		status:   map[string]int{},
+		once:     map[string][]stubbedResponse{},
 	}
 	s.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -50,6 +58,10 @@ func newStubAPI(t *testing.T) *stubAPI {
 		s.calls = append(s.calls, recordedCall{Method: method, Body: body, Path: r.URL.Path})
 		resp, ok := s.response[method]
 		code := s.status[method]
+		if queued := s.once[method]; len(queued) > 0 {
+			resp, code, ok = queued[0].body, queued[0].status, true
+			s.once[method] = queued[1:]
+		}
 		s.mu.Unlock()
 
 		if code == 0 {
@@ -71,6 +83,14 @@ func (s *stubAPI) respond(method, body string, status int) {
 	defer s.mu.Unlock()
 	s.response[method] = body
 	s.status[method] = status
+}
+
+// respondOnce queues an answer for the next call to method. Queued answers are
+// given in order, one call each, before whatever respond set.
+func (s *stubAPI) respondOnce(method, body string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.once[method] = append(s.once[method], stubbedResponse{body: body, status: status})
 }
 
 func (s *stubAPI) callsTo(method string) []recordedCall {

@@ -77,6 +77,10 @@ type Transport struct {
 	webhookURL string
 	http       *http.Client
 
+	// sleep waits out a rate limit. A field so a test can observe the wait
+	// instead of sitting through it.
+	sleep func(ctx context.Context, d time.Duration) error
+
 	// me is who this bot is, once Start has asked. Nil until then.
 	me atomic.Pointer[botIdentity]
 
@@ -114,6 +118,7 @@ func New(cfg Config) (*Transport, error) {
 		apiURL:     strings.TrimSuffix(apiURL, "/"),
 		webhookURL: strings.TrimSpace(cfg.WebhookURL),
 		http:       client,
+		sleep:      sleepContext,
 		admin:      make(map[string]adminAnswer),
 	}, nil
 }
