@@ -21,6 +21,13 @@ mapping from stelfin's approval policy onto its rules is written down in
 - `threshold-policy/`: OpenZeppelin's `simple_threshold` policy as a contract, the
   same as `examples/multisig-smart-account/threshold-policy` at v0.8.0. One deployment
   serves every treasury, because its state is keyed by account and by rule.
+- `payee-policy/`: a payee list, stelfin's own and not OpenZeppelin's. A
+  `CallContract(token)` rule it is attached to can `transfer` that token to the
+  listed payees and do nothing else. It holds up to 200 payees per account and rule,
+  and only the account can change its list. It does not count signers, so it goes
+  beside `threshold-policy` on the same rule, and it does not bind the `Default`
+  rule. `treasury-account` does not attach it. Its limits and measured cost are in the
+  documentation at the top of `src/lib.rs`.
 
 ## Why a workspace of its own
 

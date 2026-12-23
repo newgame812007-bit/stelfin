@@ -624,6 +624,11 @@ approval policy, and none of this goes into it, for the reason given in
   muxed ID included. Its own warning says a signer who is also in another
   rule, such as a `Default` rule without the guard, can pay anyone through
   that rule.
+- **stelfin has a payee list of its own, not deployed.**
+  `contracts/accounts/payee-policy` does the same job on v0.8.0, and has not
+  been audited. It differs from `recipient_guard` in two ways: it holds 200
+  payees, as an approval policy can, and not 20, and a listed account covers
+  its muxed addresses. The same warning about other rules applies to it.
 - **Thresholds don't follow signer changes.** Threshold policies are not told
   when their rule's signers change ("Security Warning: Signer Set Divergence"
   in `src/policies/simple_threshold.rs` and `src/policies/weighted_threshold.rs`;
@@ -655,9 +660,9 @@ counted in. Its signers are the members.
 | `Tiers[].Above` | Band k < n's rule carries `spending_limit` with a limit of Aₖ₊₁ over a window. Band n's rule has none. | The cap is a rolling total, not a cap on each payment (see below). |
 | `Tiers[].Signers` | `simple_threshold` with Rₖ on band k's rule, the largest `Signers` among the tiers that apply to it. | Band 0 has no tier. A classic treasury falls back to the account's own thresholds, and a smart account has none (question 1). |
 | `Tiers[].Role` | `weighted_threshold` on the same rule: weight 1 for each member holding the role or a higher one (`Role.AtLeast`), 0 for the rest, threshold 1. With `simple_threshold` beside it, both must pass, which is exactly "Rₖ different signers, one of them with the role". | Today the role is read from stelfin's database when the payment is submitted. On chain it is whoever held the role when the weights were last written. |
-| `Payees[].Address` | v0.8.0: nothing. *main*: `recipient_guard` listing them, on every band's rule. | `Payees[].Name` stays off chain. |
+| `Payees[].Address` | v0.8.0: nothing. *main*: `recipient_guard` listing them, on every band's rule. Or stelfin's `payee-policy`, in the same place. | `Payees[].Name` stays off chain. |
 | `Outside` = `allow` | No guard. | None. |
-| `Outside` = `refuse` | v0.8.0: nothing. *main*: the guard on every band's rule. | The `Default` rule still pays anyone. |
+| `Outside` = `refuse` | v0.8.0: nothing. *main*: the guard on every band's rule. Or `payee-policy`, in the same place. | The `Default` rule still pays anyone. |
 | `Outside` = `extra` | v0.8.0: nothing. *main*: each band twice. One rule carries the guard and needs Rₖ. One doesn't and needs max(Rₖ, 1) + 1, as `evaluatePolicy` adds. | Twice the rules to keep in step. |
 | `Hold` | Nothing. | No OZ policy has a start time, and `valid_until` is only an end. |
 | *(no field)* | One `Default` rule: the members as signers, and `simple_threshold` at least Rₙ and at least what a policy change needs. | It matches any call, payments included, and it is the rule every management call needs. So it is the true ceiling (question 6). |
@@ -668,8 +673,8 @@ network enforces more than it does:
 
 - **The hold**, always.
 - **The payee list and `Outside`**, entirely on v0.8.0. With main's
-  `recipient_guard`, they hold only for transfers through guarded rules, and
-  never through the `Default` rule.
+  `recipient_guard`, or stelfin's `payee-policy`, they hold only for transfers
+  through guarded rules, and never through the `Default` rule.
 - **Each payment's own tier.** On chain a band's cap is a rolling total, so
   stelfin still checks every payment against its own amount.
 - **Roles as they are now.** The chain knows the holders as of the last
@@ -732,7 +737,8 @@ under the `Default` rule.
    `valid_until`, shown as time?
 3. **More than 15 members.** A rule holds 15 signers. Choose a signing group of
    up to 15, or refuse a smart-account treasury with more members?
-4. **The payee list.** Wait for `recipient_guard` in an audited release, or
+4. **The payee list.** Wait for `recipient_guard` in an audited release, have
+   `contracts/accounts/payee-policy` audited and use that, or
    ship with the payee list and `Outside` enforced by stelfin only, and say
    so?
 5. **The hold.** Keep it off chain, or add a payee to the guard only when their
