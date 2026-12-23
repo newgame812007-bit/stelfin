@@ -668,6 +668,21 @@ counted in. Its signers are the members.
 | *(no field)* | One `Default` rule: the members as signers, and `simple_threshold` at least Rₙ and at least what a policy change needs. | It matches any call, payments included, and it is the rule every management call needs. So it is the true ceiling (question 6). |
 | `valid_until` | Not used: no field of `ApprovalRules` expires. It would fit a time-limited budget, a band rule that lapses, counted in ledgers. | Question 2. |
 
+**Compiled so far.** `AssetRules` in `contracts/smartaccount` writes the first
+band's rule, for each asset it is given. Nothing calls it yet. It answers two of
+the open questions below for now, and either can change:
+
+- Below every tier it asks for one signature (question 1). If the first tier
+  starts at zero, there is no such band. The rule then takes that tier's signers,
+  up to the next tier.
+- Each asset gets its own rule with the same limit (question 9), so two assets
+  are two allowances.
+
+It writes one rule for each asset, and not two with `Outside` = `extra`: a
+payment to somebody unlisted goes to the `Default` rule. A policy it cannot
+follow without being looser than it gets no rule, and its payments go to the
+`Default` rule as well. `Rule.CapSentence` is how the limit is said to signers.
+
 **Not enforced on chain; stelfin keeps enforcing it.** So nobody is told the
 network enforces more than it does:
 

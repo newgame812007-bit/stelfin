@@ -79,7 +79,12 @@ type Rule struct {
 	Simple uint32
 	// Weighted is a weighted_threshold policy, or nil for none.
 	Weighted *Weighted
-	// Other are the rule's other policies (a spending limit, say), by address.
+	// Spending is a spending_limit policy, or nil for none, and Payees a payee
+	// list, or nil for none. Both are only for a ScopeCallContract rule, whose
+	// contract is the asset they are about. Like Other, they narrow the rule.
+	Spending *SpendingLimit
+	Payees   *PayeeList
+	// Other are the rule's other policies, by address.
 	// Each narrows what the rule may authorise, so a rule with one is not
 	// trusted to change the rules.
 	Other []string
@@ -278,6 +283,12 @@ func policies(r Rule) int {
 	if r.Weighted != nil {
 		n++
 	}
+	if r.Spending != nil {
+		n++
+	}
+	if r.Payees != nil {
+		n++
+	}
 	return n
 }
 
@@ -304,6 +315,18 @@ func (c *checker) shapes(old map[uint32]Rule, after []Rule) error {
 		// (src/smart_account/mod.rs).
 		if was, ok := old[r.ID]; ok && (was.Scope != r.Scope || was.Contract != r.Contract) {
 			return refuse(ErrMalformed, "%s cannot change what it is for: remove it and add a new rule", label(r))
+		}
+		if (r.Spending != nil || r.Payees != nil) && r.Scope != ScopeCallContract {
+			return refuse(ErrMalformed, "%s has a spending limit or a payee list, which only a rule for calls to one asset's contract can have", label(r))
+		}
+		// No Step says how to change these two on a rule that is there, so a
+		// change to one is refused and never left out of the plan.
+		if was, ok := old[r.ID]; ok && !sameCaps(was, r) {
+			return refuse(ErrMalformed, "%s cannot change its spending limit or its payees: remove it and add a new rule", label(r))
+		}
+		// InvalidLimitOrPeriod, src/policies/spending_limit.rs.
+		if l := r.Spending; l != nil && (l.Amount <= 0 || l.PeriodLedgers == 0) {
+			return refuse(ErrMalformed, "%s needs a spending limit above zero, over at least one ledger", label(r))
 		}
 	}
 	return nil
@@ -427,7 +450,8 @@ func (c *checker) reachable(r Rule) error {
 
 // admin reports whether a rule can authorise a change to the rules.
 func admin(r Rule) bool {
-	return (r.Scope == ScopeDefault || r.Scope == ScopeAccount) && len(r.Other) == 0
+	return (r.Scope == ScopeDefault || r.Scope == ScopeAccount) && len(r.Other) == 0 &&
+		r.Spending == nil && r.Payees == nil
 }
 
 // unlocked refuses a change after which nothing could change the rules again,
@@ -665,6 +689,13 @@ func applyPolicy(r Rule, s Step, end Rule) Rule {
 func clone(r Rule) Rule {
 	r.Signers = slices.Clone(r.Signers)
 	r.Other = slices.Clone(r.Other)
+	if r.Spending != nil {
+		l := *r.Spending
+		r.Spending = &l
+	}
+	if r.Payees != nil {
+		r.Payees = &PayeeList{Addresses: slices.Clone(r.Payees.Addresses)}
+	}
 	if r.Weighted != nil {
 		w := *r.Weighted
 		w.Weights = make(map[string]uint32, len(r.Weighted.Weights))
@@ -674,4 +705,15 @@ func clone(r Rule) Rule {
 		r.Weighted = &w
 	}
 	return r
+}
+
+// sameCaps reports whether two rules have the same spending limit and payees.
+func sameCaps(a, b Rule) bool {
+	if (a.Spending == nil) != (b.Spending == nil) || (a.Payees == nil) != (b.Payees == nil) {
+		return false
+	}
+	if a.Spending != nil && *a.Spending != *b.Spending {
+		return false
+	}
+	return a.Payees == nil || slices.Equal(a.Payees.Addresses, b.Payees.Addresses)
 }
