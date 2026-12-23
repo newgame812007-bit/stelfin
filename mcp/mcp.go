@@ -95,8 +95,10 @@ func ok(id json.RawMessage, result any) response {
 // Tool is one thing an agent may call.
 type Tool struct {
 	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	Annotations *Annotations   `json:"annotations,omitempty"`
 
 	// Tier is the lowest token tier that may call this.
 	Tier string `json:"-"`
@@ -104,6 +106,22 @@ type Tool struct {
 	// org the token named — never an org from the request, which would be a
 	// tenancy boundary an agent gets to choose.
 	Run func(ctx callContext) (any, error) `json:"-"`
+}
+
+// Annotations are MCP's hints about what a tool does, for a client deciding how
+// to present it and whether to ask first.
+//
+// They are hints a client may ignore, and they enforce nothing. What actually
+// stops an agent is the tier check in Server.call and there being no tool that
+// moves money.
+//
+// The fields are not omitted when false: a client reads a missing
+// destructiveHint or openWorldHint as true.
+type Annotations struct {
+	ReadOnly    bool `json:"readOnlyHint"`
+	Destructive bool `json:"destructiveHint"`
+	Idempotent  bool `json:"idempotentHint"`
+	OpenWorld   bool `json:"openWorldHint"`
 }
 
 // content is one item of a tool result, in MCP's shape.

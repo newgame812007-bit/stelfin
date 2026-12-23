@@ -97,13 +97,19 @@ func (e *apiError) rateLimited() bool {
 // also why no error from this function may carry the URL: the path *is* the
 // credential. Errors name the method instead.
 func (t *Transport) call(ctx context.Context, method string, req, out any) error {
+	return t.callWith(ctx, t.http, callTimeout, method, req, out)
+}
+
+func (t *Transport) callWith(
+	ctx context.Context, client *http.Client, timeout time.Duration, method string, req, out any,
+) error {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("telegram: encode %s: %w", method, err)
 	}
 
 	for attempt := 0; ; attempt++ {
-		err := t.attempt(ctx, method, body, out)
+		err := t.attempt(ctx, client, timeout, method, body, out)
 
 		var apiErr *apiError
 		if !errors.As(err, &apiErr) || !apiErr.rateLimited() || attempt >= maxRetries {
@@ -149,21 +155,26 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// attempt makes one Bot API request. Each attempt has callTimeout to itself:
+// attempt makes one Bot API request. Each attempt has the timeout to itself:
 // the time spent waiting out a rate limit is not taken from the retry.
-func (t *Transport) attempt(ctx context.Context, method string, body []byte, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+func (t *Transport) attempt(
+	ctx context.Context, client *http.Client, timeout time.Duration, method string, body []byte, out any,
+) error {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	url := t.apiURL + "/bot" + t.token + "/" + method
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("telegram: build %s request: %w", method, err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := t.http.Do(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// net/http puts the request URL in its error string, and that URL
 		// carries the bot token. Report the method instead.
 		return fmt.Errorf("telegram: %s: request failed", method)
