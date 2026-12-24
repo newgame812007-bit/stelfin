@@ -106,13 +106,22 @@ type Transport struct {
 	// me is who this bot is, once Start has asked. Nil until then.
 	me atomic.Pointer[botIdentity]
 
-	mu    sync.Mutex
-	admin map[string]adminAnswer
+	// now is the clock the admin cache is aged by. A field so a test can move it.
+	now func() time.Time
+
+	mu         sync.Mutex
+	admin      map[string]adminAnswer
+	adminSwept time.Time // when expired answers were last dropped
 }
 
 type adminAnswer struct {
 	isAdmin bool
 	at      time.Time
+}
+
+// expired reports whether the answer is too old to use, and so to keep.
+func (a adminAnswer) expired(now time.Time) bool {
+	return now.Sub(a.at) >= adminCacheTTL
 }
 
 // New returns a Transport.
@@ -159,6 +168,7 @@ func New(cfg Config) (*Transport, error) {
 		http:             client,
 		sleep:            sleepContext,
 		pollHTTP:         pollClient,
+		now:              time.Now,
 		admin:            make(map[string]adminAnswer),
 	}, nil
 }
@@ -741,7 +751,7 @@ func (t *Transport) IsSpaceAdmin(ctx context.Context, spaceID, userID string) (b
 	key := spaceID + "\x00" + userID
 
 	t.mu.Lock()
-	if got, ok := t.admin[key]; ok && time.Since(got.at) < adminCacheTTL {
+	if got, ok := t.admin[key]; ok && !got.expired(t.now()) {
 		t.mu.Unlock()
 		return got.isAdmin, nil
 	}
@@ -757,8 +767,30 @@ func (t *Transport) IsSpaceAdmin(ctx context.Context, spaceID, userID string) (b
 	isAdmin := member.Status == "creator" || member.Status == "administrator"
 
 	t.mu.Lock()
-	t.admin[key] = adminAnswer{isAdmin: isAdmin, at: time.Now()}
+	now := t.now()
+	t.sweepAdminLocked(now)
+	t.admin[key] = adminAnswer{isAdmin: isAdmin, at: now}
 	t.mu.Unlock()
 
 	return isAdmin, nil
+}
+
+// sweepAdminLocked drops expired answers, at most once per adminCacheTTL.
+//
+// Without it the map would keep a row for every (chat, person) pair ever asked
+// about. Swept while inserting, because that is the only time the map grows,
+// and no more often than the TTL, so a busy bot does not walk the whole map on
+// every lookup. What remains is at most the answers of the last two TTLs.
+//
+// The caller holds t.mu.
+func (t *Transport) sweepAdminLocked(now time.Time) {
+	if now.Sub(t.adminSwept) < adminCacheTTL {
+		return
+	}
+	t.adminSwept = now
+	for key, answer := range t.admin {
+		if answer.expired(now) {
+			delete(t.admin, key)
+		}
+	}
 }

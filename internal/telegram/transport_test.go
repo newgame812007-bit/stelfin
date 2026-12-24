@@ -602,6 +602,70 @@ func TestIsSpaceAdminDoesNotCacheFailures(t *testing.T) {
 	}
 }
 
+// TestIsSpaceAdminDropsExpiredAnswers: an expired answer is useless, so keeping
+// it only makes the map grow with everyone who ever ran a gated command.
+func TestIsSpaceAdminDropsExpiredAnswers(t *testing.T) {
+	api := newStubAPI(t)
+	tr := newTransport(t, api)
+	clock := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	tr.now = func() time.Time { return clock }
+	api.respond("getChatMember", `{"ok":true,"result":{"status":"administrator"}}`, http.StatusOK)
+
+	ask := func(user string) {
+		t.Helper()
+		if _, err := tr.IsSpaceAdmin(context.Background(), "-100", user); err != nil {
+			t.Fatalf("IsSpaceAdmin(%s): %v", user, err)
+		}
+	}
+
+	const crowd = 200
+	for i := range crowd {
+		ask(fmt.Sprintf("early-%d", i))
+	}
+	// Half a TTL later: this answer must outlive the crowd's.
+	clock = clock.Add(adminCacheTTL / 2)
+	ask("recent")
+	if got := len(tr.admin); got != crowd+1 {
+		t.Fatalf("cache holds %d answers before any expired, want %d", got, crowd+1)
+	}
+
+	// The crowd's answers are now exactly one TTL old, which is expired.
+	clock = clock.Add(adminCacheTTL / 2)
+	ask("newcomer")
+	if got := len(tr.admin); got != 2 {
+		t.Errorf("cache holds %d answers after the crowd's expired, want 2", got)
+	}
+
+	// The sweep must not take answers that are still good.
+	before := len(api.callsTo("getChatMember"))
+	ask("recent")
+	if got := len(api.callsTo("getChatMember")); got != before {
+		t.Error("an answer younger than the TTL was swept and had to be asked again")
+	}
+}
+
+// TestIsSpaceAdminCacheStaysBoundedUnderSteadyTraffic: a stream of people who
+// never come back must not accumulate.
+func TestIsSpaceAdminCacheStaysBoundedUnderSteadyTraffic(t *testing.T) {
+	api := newStubAPI(t)
+	tr := newTransport(t, api)
+	clock := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	tr.now = func() time.Time { return clock }
+	api.respond("getChatMember", `{"ok":true,"result":{"status":"member"}}`, http.StatusOK)
+
+	// One new person a second, for ten TTLs.
+	perTTL := int(adminCacheTTL / time.Second)
+	for i := range 10 * perTTL {
+		if _, err := tr.IsSpaceAdmin(context.Background(), "-100", fmt.Sprint(i)); err != nil {
+			t.Fatalf("IsSpaceAdmin: %v", err)
+		}
+		if got := len(tr.admin); got > 2*perTTL {
+			t.Fatalf("cache holds %d answers after %d people, want at most %d", got, i+1, 2*perTTL)
+		}
+		clock = clock.Add(time.Second)
+	}
+}
+
 // TestTelegramSatisfiesTheConformanceSuite runs the shared rules.
 func TestTelegramSatisfiesTheConformanceSuite(t *testing.T) {
 	api := newStubAPI(t)
